@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GymControl · Gestión de gimnasio</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="panel-app">
+
+  <!-- ============ Verificando sesión ============ -->
+  <div id="verificando" class="pantalla-carga">
+    <span class="spinner" aria-hidden="true"></span>
+    <p>Verificando sesión…</p>
+    <noscript><p class="mensaje mensaje-error">Activa JavaScript para usar el sistema.</p></noscript>
+  </div>
+
+  <!-- ============ Pantalla de acceso (login / registro) ============ -->
+  <div id="pantallaAcceso" class="acceso" hidden>
+    <div>
+      <main class="tarjeta-acceso">
+        <div class="marca-acceso">
+          <span class="logo-icono" aria-hidden="true">GC</span>
+          <div>
+            <h1>GymControl</h1>
+            <p>Gestión de gimnasio</p>
+          </div>
+        </div>
+
+        <div class="pestanas" role="tablist">
+          <button type="button" role="tab" class="pestana activa" data-pestana="ingresar" aria-selected="true">Ingresar</button>
+          <button type="button" role="tab" class="pestana" data-pestana="registro" aria-selected="false">Crear cuenta</button>
+        </div>
+
+        <p id="mensaje" class="mensaje" role="alert" hidden></p>
+
+        <form id="formIngresar" novalidate>
+          <div class="campo">
+            <label for="correo">Correo electrónico</label>
+            <input type="email" id="correo" autocomplete="username" required>
+          </div>
+          <div class="campo">
+            <label for="clave">Contraseña</label>
+            <input type="password" id="clave" autocomplete="current-password" required minlength="6">
+          </div>
+          <button type="submit" class="btn btn-primario btn-bloque">Ingresar</button>
+          <button type="button" id="btnOlvide" class="btn-enlace">¿Olvidaste tu contraseña?</button>
+        </form>
+
+        <form id="formRegistro" novalidate hidden>
+          <div class="campo">
+            <label for="regNombre">Nombre completo</label>
+            <input type="text" id="regNombre" autocomplete="name" required maxlength="80">
+          </div>
+          <div class="campo">
+            <label for="regCorreo">Correo electrónico</label>
+            <input type="email" id="regCorreo" autocomplete="email" required>
+          </div>
+          <div class="campo">
+            <label for="regClave">Contraseña</label>
+            <input type="password" id="regClave" autocomplete="new-password" required minlength="6">
+            <small class="ayuda">Mínimo 6 caracteres.</small>
+          </div>
+          <div class="campo">
+            <label for="regClave2">Confirmar contraseña</label>
+            <input type="password" id="regClave2" autocomplete="new-password" required minlength="6">
+          </div>
+          <button type="submit" class="btn btn-primario btn-bloque">Crear cuenta</button>
+          <p class="ayuda centrado">Las cuentas nuevas quedan pendientes hasta que un administrador les asigne un rol.</p>
+        </form>
+
+        <p id="avisoConfig" class="mensaje mensaje-aviso" hidden>
+          Falta configurar Firebase: copia los datos de tu proyecto al inicio de <code>app.js</code>.
+        </p>
+      </main>
+      <p class="acceso-intro">Miembros, membresías, pagos, asistencia y rutinas en un solo lugar.</p>
+    </div>
+  </div>
+
+  <!-- ============ Panel principal ============ -->
+  <div id="app" class="app" hidden>
+    <aside id="lateral" class="lateral">
+      <div class="marca">
+        <span class="logo-icono" aria-hidden="true">GC</span>
+        <strong>GymControl</strong>
+      </div>
+      <nav id="menu" class="menu" aria-label="Módulos"></nav>
+    </aside>
+    <div id="cortina" class="cortina" hidden></div>
+
+    <div class="principal">
+      <header class="barra-superior">
+        <button type="button" id="btnMenu" class="btn-icono" aria-label="Abrir menú" aria-controls="lateral">☰</button>
+        <h1 id="tituloVista">Inicio</h1>
+        <div class="usuario-actual">
+          <div class="usuario-datos">
+            <strong id="nombreUsuario"></strong>
+            <span id="rolUsuario" class="chip"></span>
+          </div>
+          <button type="button" id="btnSalir" class="btn btn-chico">Cerrar sesión</button>
+        </div>
+      </header>
+      <main id="vista" class="vista" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <!-- SDK de Firebase (versión compat: funciona con <script> normales) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <!-- Toda la aplicación -->
+  <script src="app.js"></script>
+</body>
+</html>

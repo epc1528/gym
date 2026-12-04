@@ -1,0 +1,225 @@
+rules_version = '2';
+
+// =====================================================================
+//  Reglas de seguridad de Cloud Firestore — GymControl
+//  Los permisos se validan aquí, en el servidor. Ocultar un botón en la
+//  interfaz no es suficiente: cualquier operación no permitida por estas
+//  reglas es rechazada por Firestore ("permission-denied").
+//
+//  Roles (campo "rol" en usuarios/{uid}):
+//    admin          acceso general
+//    recepcionista  miembros, membresías, pagos, asistencias y reportes
+//    entrenador     consulta sus miembros asignados, rutinas y mediciones
+//    pendiente      cuenta registrada sin rol: no accede a nada
+// =====================================================================
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    /* ---------------------------- Funciones ---------------------------- */
+    function autenticado() { return request.auth != null; }
+    function rutaPerfil() { return /databases/$(database)/documents/usuarios/$(request.auth.uid); }
+    function perfil() { return get(rutaPerfil()).data; }
+    function rolEs(roles) {
+      return autenticado() && exists(rutaPerfil()) && perfil().activo == true && perfil().rol in roles;
+    }
+    function esAdmin() { return rolEs(['admin']); }
+    function esPersonal() { return rolEs(['admin', 'recepcionista']); }
+    function esEntrenador() {
+      return rolEs(['entrenador']) && perfil().entrenadorId is string && perfil().entrenadorId != '';
+    }
+    function miEntrenadorId() { return perfil().entrenadorId; }
+
+    function datos() { return request.resource.data; }
+    function soloCambia(campos) { return datos().diff(resource.data).affectedKeys().hasOnly(campos); }
+    function texto(v, maximo) { return v is string && v.size() > 0 && v.size() <= maximo; }
+    function fechaValida(f) { return f is string && f.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+    function doc_(coleccion, id) { return /databases/$(database)/documents/$(coleccion)/$(id); }
+    function existeMiembro(id) { return id is string && exists(doc_('miembros', id)); }
+    function miembroAsignado(id) { return get(doc_('miembros', id)).data.entrenadorId == miEntrenadorId(); }
+
+    /* ---------------------------- usuarios ---------------------------- */
+    // Perfil y rol. Las contraseñas nunca se guardan aquí (las maneja Authentication).
+    match /usuarios/{uid} {
+      allow read: if (autenticado() && request.auth.uid == uid) || esAdmin();
+
+      // Registro público: solo puede crear SU perfil y siempre con rol "pendiente".
+      // El administrador puede crear perfiles con cualquier rol.
+      allow create: if (autenticado() && request.auth.uid == uid
+                         && datos().keys().hasOnly(['nombre', 'correo', 'rol', 'activo', 'creadoEn'])
+                         && datos().rol == 'pendiente' && datos().activo == true
+                         && texto(datos().nombre, 80)
+                         && datos().correo == request.auth.token.email)
+                    || (esAdmin() && datos().rol in ['admin', 'recepcionista', 'entrenador', 'pendiente']);
+
+      // Solo el administrador cambia roles, y no puede modificar su propia cuenta
+      // (evita que se quite el acceso por error).
+      allow update: if esAdmin() && request.auth.uid != uid
+                    && datos().rol in ['admin', 'recepcionista', 'entrenador', 'pendiente']
+                    && datos().activo is bool;
+      allow delete: if esAdmin() && request.auth.uid != uid;
+    }
+
+    /* ---------------------------- miembros ---------------------------- */
+    // El ID del documento es el número de documento: no se puede duplicar.
+    function miembroValido() {
+      let d = datos();
+      return d.documento is string && d.documento.matches('^[0-9]{5,12}$')
+        && texto(d.nombres, 60) && texto(d.apellidos, 60)
+        && d.telefono is string && d.telefono.matches('^[0-9]{7,10}$')
+        && d.correo is string && d.correo.matches('^[^@ ]+@[^@ ]+[.][^@ ]+$')
+        && fechaValida(d.fechaRegistro)
+        && d.activo is bool
+        && d.entrenadorId is string;
+    }
+    match /miembros/{miembroId} {
+      allow read: if esPersonal()
+                  || (esEntrenador() && resource.data.entrenadorId == miEntrenadorId());
+      allow create: if esPersonal() && miembroValido()
+                    && datos().documento == miembroId && datos().activo == true;
+      allow update: if esPersonal() && miembroValido()
+                    && datos().documento == resource.data.documento;
+      allow delete: if esAdmin();
+    }
+
+    /* -------------------------- entrenadores -------------------------- */
+    function entrenadorValido() {
+      let d = datos();
+      return d.identificacion is string && d.identificacion.matches('^[0-9]{5,12}$')
+        && texto(d.nombre, 80)
+        && d.telefono is string && d.telefono.matches('^[0-9]{7,10}$')
+        && texto(d.especialidad, 40)
+        && d.estado in ['activo', 'inactivo'];
+    }
+    match /entrenadores/{entrenadorId} {
+      allow read: if esPersonal() || (esEntrenador() && entrenadorId == miEntrenadorId());
+      allow create: if esAdmin() && entrenadorValido() && datos().identificacion == entrenadorId;
+      allow update: if esAdmin() && entrenadorValido() && datos().identificacion == resource.data.identificacion;
+      allow delete: if esAdmin();
+    }
+
+    /* ------------------------------ planes ----------------------------- */
+    // Precio no negativo y duración entera mayor que cero.
+    function planValido() {
+      let d = datos();
+      return texto(d.nombre, 60)
+        && d.duracion is int && d.duracion > 0 && d.duracion <= 730
+        && d.unidad in ['dias', 'meses']
+        && d.precio is number && d.precio >= 0
+        && texto(d.descripcion, 500)
+        && d.activo is bool;
+    }
+    match /planes/{planId} {
+      allow read: if esPersonal();
+      allow create, update: if esAdmin() && planValido();
+      allow delete: if esAdmin();
+    }
+
+    /* ---------------------------- membresias --------------------------- */
+    function membresiaValida() {
+      let d = datos();
+      return existeMiembro(d.miembroId)
+        && d.planId is string && exists(doc_('planes', d.planId))
+        && fechaValida(d.fechaInicio) && fechaValida(d.fechaFin)
+        && d.fechaFin >= d.fechaInicio
+        && d.precio is number && d.precio >= 0
+        && d.duracion is int && d.duracion > 0
+        && d.unidad in ['dias', 'meses'];
+    }
+    match /membresias/{membresiaId} {
+      allow read: if esPersonal();
+      allow create: if esPersonal() && membresiaValida()
+                    && datos().anulada == false
+                    && datos().creadoPor == request.auth.uid;
+      // Solo se puede anular (no se cambian fechas ni plan) y solo el administrador.
+      allow update: if esAdmin()
+                    && soloCambia(['anulada', 'anuladaPor', 'anuladaEn'])
+                    && datos().anulada == true;
+      allow delete: if esAdmin();
+    }
+
+    /* ------------------------------- pagos ----------------------------- */
+    // Valor mayor que cero. Si se asocia a una membresía, debe ser del mismo miembro
+    // (getAfter: la membresía puede crearse en la misma transacción).
+    match /pagos/{pagoId} {
+      allow read: if esPersonal();
+      allow create: if esPersonal()
+                    && datos().valor is number && datos().valor > 0
+                    && fechaValida(datos().fecha)
+                    && texto(datos().metodo, 40)
+                    && texto(datos().concepto, 120)
+                    && existeMiembro(datos().miembroId)
+                    && datos().registradoPor == request.auth.uid
+                    && (datos().membresiaId == ''
+                        || getAfter(doc_('membresias', datos().membresiaId)).data.miembroId == datos().miembroId);
+      allow update: if false;
+      allow delete: if esAdmin();
+    }
+
+    /* ---------------------------- asistencias -------------------------- */
+    // ID = documento_AAAA-MM-DD  ->  una entrada por miembro y por día.
+    // Como no se permite "update", un segundo registro el mismo día es rechazado.
+    function membresiaVigente(membresiaId, miembroId, fecha) {
+      let m = get(doc_('membresias', membresiaId)).data;
+      return m.miembroId == miembroId && m.anulada == false
+        && m.fechaInicio <= fecha && m.fechaFin >= fecha;
+    }
+    match /asistencias/{asistenciaId} {
+      allow read: if esPersonal();
+      allow create: if esPersonal()
+                    && fechaValida(datos().fecha)
+                    && asistenciaId == datos().miembroId + '_' + datos().fecha
+                    && datos().marca == request.time
+                    && get(doc_('miembros', datos().miembroId)).data.activo == true
+                    && datos().membresiaId is string
+                    && membresiaVigente(datos().membresiaId, datos().miembroId, datos().fecha)
+                    && datos().registradoPor == request.auth.uid;
+      allow update: if false;
+      allow delete: if esAdmin();
+    }
+
+    /* ------------------------------ rutinas ---------------------------- */
+    function rutinaValida() {
+      let d = datos();
+      return texto(d.nombre, 80) && texto(d.descripcion, 600)
+        && existeMiembro(d.miembroId)
+        && d.ejercicios is list && d.ejercicios.size() > 0 && d.ejercicios.size() <= 40
+        && fechaValida(d.fechaAsignacion);
+    }
+    match /rutinas/{rutinaId} {
+      allow read: if esAdmin()
+                  || (esEntrenador() && resource.data.entrenadorId == miEntrenadorId());
+      allow create: if rutinaValida()
+                    && (esAdmin()
+                        || (esEntrenador() && datos().entrenadorId == miEntrenadorId()
+                            && miembroAsignado(datos().miembroId)));
+      allow update: if rutinaValida()
+                    && (esAdmin()
+                        || (esEntrenador() && resource.data.entrenadorId == miEntrenadorId()
+                            && datos().entrenadorId == miEntrenadorId()
+                            && miembroAsignado(datos().miembroId)));
+      allow delete: if esAdmin()
+                    || (esEntrenador() && resource.data.entrenadorId == miEntrenadorId());
+    }
+
+    /* ----------------------------- mediciones -------------------------- */
+    // Historial: se crean, nunca se modifican (no se sobrescriben registros).
+    match /mediciones/{medicionId} {
+      allow read: if esAdmin()
+                  || (esEntrenador() && resource.data.entrenadorId == miEntrenadorId());
+      allow create: if fechaValida(datos().fecha)
+                    && datos().peso is number && datos().peso > 0 && datos().peso < 400
+                    && existeMiembro(datos().miembroId)
+                    && datos().registradoPor == request.auth.uid
+                    && (esAdmin()
+                        || (esEntrenador() && datos().entrenadorId == miEntrenadorId()
+                            && miembroAsignado(datos().miembroId)));
+      allow update: if false;
+      allow delete: if esAdmin();
+    }
+
+    /* Todo lo demás queda bloqueado. */
+    match /{documento=**} {
+      allow read, write: if false;
+    }
+  }
+}
